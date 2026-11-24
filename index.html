@@ -1102,7 +1102,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyP') {
     if (state === 'playing') {
       state = 'paused';
-      pauseTime = performance.now();
+      pauseTime = Date.now();
       overlay.style.display = 'flex';
       overlay.innerHTML = '<h2>PAUSED</h2><p class="start-hint">PRESS P TO RESUME</p>';
     } else if (state === 'paused') {
