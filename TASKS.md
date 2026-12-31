@@ -1,6 +1,6 @@
 # Tasks
 
 - [x] Fix pause state to actually pause the game loop
-- [ ] Add mobile touch controls (touch and swipe support)
-- [ ] Add ARIA labels and accessibility attributes
-- [ ] Implement game state save/load functionality
+- [x] Add mobile touch controls (touch and swipe support)
+- [x] Add ARIA labels and accessibility attributes
+- [x] Implement game state save/load functionality

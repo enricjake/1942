@@ -20,7 +20,10 @@ Open `index.html` in any modern browser, or play online at:
 | Arrow Keys / WASD | Move |
 | Space | Fire |
 | Shift + Left/Right | **Barrel Roll** (dodge enemy bullets) |
-| P | Pause |
+| P | Pause (run auto-saves) |
+| C | Continue a saved run (on the title screen) |
+
+Touch: drag on the game area to move, hold **FIRE**, tap **ROLL** / **PAUSE**.
 
 ## Features
 
@@ -32,6 +35,7 @@ Open `index.html` in any modern browser, or play online at:
 - **Procedural sound effects** via Web Audio API — shooting, explosions, power-ups, barrel roll
 - **Pacific theater aesthetics** — ocean background, scrolling clouds, tropical islands, P-38 Lightning player plane, Japanese Zero enemies with hinomaru markings
 - **High score** persistence via localStorage
+- **Save/continue** — pausing (or reaching a new wave) saves the run; press C or the Continue button on the title screen to resume it
 
 ## Enemy Types
 
@@ -41,13 +45,13 @@ Open `index.html` in any modern browser, or play online at:
 | Zigzag | 2 | 200 | Sweeps side to side |
 | Formation | 1 | 150 | Flies in grid patterns |
 | Bomber | 5 | 500 | Large dark green, tougher |
-| Ace | 10 | 1000 | White with red wingtips, boss-tier |
+| Ace | 10 (15 in wave 8, 30 as wave-10 boss) | 1000 | White with red wingtips, boss-tier |
 
 ## Technical Details
 
 - Pure HTML5 Canvas + vanilla JavaScript — zero dependencies
-- Single `index.html` file (~700 lines)
-- Fixed timestep game loop (60 FPS)
+- Single `index.html` file (HTML, CSS, and game)
+- Fixed timestep game loop (60 FPS), frame delta clamped so returning from a hidden tab or a long pause never fast-forwards
 - Web Audio API for procedural sound generation
 - Works on desktop and mobile browsers
 

@@ -10,15 +10,16 @@ A single-file browser game: `index.html` (~1100 lines) is the **entire project**
 - No automated tests exist. Manual play in a browser is the only verification.
 
 ## Game architecture (non-obvious)
-- **Single global game loop** `gameLoop()` (index.html:1077) using a fixed-timestep accumulator at 60 FPS (TIMESTEP = 1000/60). `update()` only runs when `state === 'playing'`; `draw()` always runs.
-- **State machine** (`state`): `'title'` → `'playing'` → `'paused'` / `'gameover'`.
-- **Web Audio** is created lazily in `initAudio()` on the first Space press (index.html:1091) to satisfy browser autoplay-gesture rules. Do not assume audio works before a keypress.
-- **High score** persists in `localStorage` under key `1942hi` (index.html:120, 815).
-- Enemies/waves/bullets are plain object arrays (`enemies`, `bullets`, `powerUps`, `explosions`); 10 wave formations cycle in `spawnWave()` (index.html:668).
+- **Single global game loop** `gameLoop()` using a fixed-timestep accumulator at 60 FPS (TIMESTEP = 1000/60). `update()` only runs when `state === 'playing'`; `draw()` always runs. Outside `playing`/`paused`, steps call `tickBackground()` so the title/game-over ocean still scrolls.
+- **State machine** (`state`): `'title'` → `'playing'` → `'paused'` / `'gameover'`. Transitions go through `startGame()` / `continueGame()` / `pauseGame()` / `resumeGame()` (also wired to the touch/overlay buttons).
+- **Web Audio** is created lazily in `initAudio()` on the first Space press / button tap to satisfy browser autoplay-gesture rules, and resumed if suspended. Do not assume audio works before a gesture.
+- **High score** persists in `localStorage` under key `1942hi`; run saves under `1942save`. Always go through the `storageGet/storageSet/storageRemove` wrappers — raw `localStorage` throws in private mode.
+- Enemies/waves/bullets are plain object arrays (`enemies`, `bullets`, `powerUps`, `explosions`); 10 wave formations cycle in `spawnWave()`.
 
 ## Known gotchas
-- **Pause bug:** `gameLoop` keeps adding `timestamp - lastTime` to `accumulator` every frame even while `paused`, but only drains it when `playing`. On unpause, the `while (accumulator >= TIMESTEP)` loop replays all the missed steps instantly (a time jump). Listed in `TASKS.md` as "Fix pause state to actually pause the game loop." Fix by resetting `accumulator`/`lastTime` on pause/resume rather than rewriting the whole loop.
-- All drawing uses `Date.now()` for animation timing inside draw functions, so visuals still advance while paused.
+- **Loop timing:** `gameLoop` clamps each frame delta to 250 ms, drops the accumulator while `paused`, and caps catch-up at 5 steps/frame (dropping any backlog). Do not remove these — an unbounded accumulator fast-forwards thousands of steps after a hidden tab. Background motion (waves/clouds/islands) ticks in `tickBackground()` on the fixed step, never inside `draw()` (draw runs at display rate).
+- Animation timing in draw uses `performance.now()`, frozen at `pauseTime` while paused.
+- Run saves (`1942save`) are written on pause and each wave spawn, cleared on game-over; `loadSave()` validates/clamps every field — keep that, localStorage is user-tamperable.
 
 ## Open work
-See `TASKS.md` for the current list (pause fix, mobile touch controls, ARIA/a11y, game save/load). Confirm an item is still open before assuming it's done.
+`TASKS.md` items (pause fix, touch controls, ARIA/a11y, save/load) were all completed 2026-12-31. Confirm an item is still open before assuming it's done.

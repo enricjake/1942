@@ -1,5 +1,22 @@
 # Changes
 
+## Full repo rework (2026-12-31)
+
+Audit (leader + delegated QA pass) and rework of `index.html`, staying single-file / zero-dependency:
+
+- **Game loop:** frame delta clamped to 250 ms, accumulator dropped while paused and after 5 catch-up steps per frame — a hidden tab or long pause no longer replays thousands of steps. Auto-pause on `visibilitychange`.
+- **Background motion** (waves/clouds/islands) moved out of `draw()` into fixed-step `tickBackground()`; it advanced per rendered frame before, so scroll speed doubled at 120 Hz. Ocean gradient cached instead of rebuilt per frame.
+- **Dead code removed:** `addFlightPath`, `drawMiniPlane`, unused `phase` locals.
+- **Storage:** `localStorage` wrapped in try/catch (private mode / corrupt values no longer blank the page or kill the high score).
+- **Audio:** `AudioContext.resume()` when suspended (iOS Safari), instead of creating once and staying silent.
+- **Overlays** built with DOM nodes/`textContent`, not `innerHTML`.
+- **Input:** one merged keydown handler, arrow-key `preventDefault`, keys cleared on window blur, Space key-repeat no longer auto-restarts from game-over, `playerHit` resets roll timers.
+- **Responsiveness:** canvas scales to viewport (`min(100vw, 100dvh × 2/3)`, aspect-ratio 2/3) with devicePixelRatio backing store (capped 2×).
+- **Touch controls:** drag to move, FIRE/ROLL/PAUSE buttons on coarse pointers.
+- **Accessibility:** canvas `role`/`aria-label`/`aria-describedby`, overlay `role="dialog"` + `aria-live`, real focusable buttons, `prefers-reduced-motion` for the blink animation.
+- **Save/load:** run snapshot saved on pause and each wave spawn, cleared on game-over; Continue via button or `C` on the title screen (values validated/clamped on load).
+- Docs corrected in README.md (mobile claim, Ace HP, line count) and TASKS.md (all items done).
+
 ## Documentation Update (2026-07-13)
 
 ### Update

@@ -11,12 +11,34 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
     font-family: 'Courier New', monospace;
   }
-  #gameContainer { position: relative; }
-  canvas { display: block; border: 2px solid #1a3a5c; }
+  #gameContainer {
+    position: relative;
+    width: min(100vw, calc(100dvh * 2 / 3));
+    aspect-ratio: 2 / 3;
+    touch-action: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; border: 2px solid #1a3a5c; box-sizing: border-box; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  #overlay button, #touchControls button {
+    font: inherit; font-weight: bold; cursor: pointer;
+    color: #e8e0d0; background: #1a3a5c; border: 2px solid #c4a35a;
+    padding: 10px 22px; margin: 6px; min-height: 44px;
+  }
+  #overlay button:focus-visible, #touchControls button:focus-visible {
+    outline: 3px solid #ffe066; outline-offset: 2px;
+  }
+  #touchControls {
+    position: absolute; left: 0; right: 0; bottom: 8px;
+    display: none; justify-content: space-between; z-index: 30;
+  }
+  @media (pointer: coarse) { #touchControls { display: flex; } }
   #ui {
     position: absolute;
     top: 8px; left: 10px; right: 10px;
@@ -80,17 +102,26 @@
     animation: blink 1s infinite;
   }
   @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { #overlay .start-hint { animation: none; } }
 </style>
 </head>
 <body>
 <div id="gameContainer">
-  <canvas id="game"></canvas>
-  <div id="ui">
+  <canvas id="game" role="img" aria-label="1942 arcade shooter game area" aria-describedby="controlsHelp"></canvas>
+  <p id="controlsHelp" class="sr-only">Move with arrow keys or WASD, fire with Space, barrel roll with Shift plus Left or Right, pause with P. On touch screens, drag to move and use the on-screen buttons.</p>
+  <div id="ui" aria-hidden="true">
     <span id="scoreDisplay">SCORE 000000</span>
     <span id="hiDisplay">HI 000000</span>
     <span id="livesDisplay"></span>
   </div>
-  <div id="overlay">
+  <div id="touchControls">
+    <span>
+      <button id="btnRoll" type="button" aria-label="Barrel roll">ROLL</button>
+      <button id="btnPause" type="button" aria-label="Pause or resume">PAUSE</button>
+    </span>
+    <button id="btnFire" type="button" aria-label="Fire (hold)">FIRE</button>
+  </div>
+  <div id="overlay" role="dialog" aria-live="polite" aria-label="Game menu">
     <div class="title-row">
       <h1>1942</h1>
     </div>
@@ -102,6 +133,8 @@
       <p><span>P</span> &mdash; Pause</p>
     </div>
     <p class="start-hint">PRESS SPACE TO SORTIE</p>
+    <p><button id="btnStart" type="button">START MISSION</button></p>
+    <p id="continueRow" hidden><button id="btnContinue" type="button">CONTINUE SAVED RUN</button></p>
   </div>
 </div>
 
@@ -111,20 +144,29 @@ const ctx = canvas.getContext('2d');
 const overlay = document.getElementById('overlay');
 
 const W = 480, H = 720;
-canvas.width = W; canvas.height = H;
+// Backing store at device pixels (capped at 2x); all drawing stays in 480x720 coords.
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * DPR; canvas.height = H * DPR;
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
 const scoreEl = document.getElementById('scoreDisplay');
 const hiEl = document.getElementById('hiDisplay');
 const livesEl = document.getElementById('livesDisplay');
 
-let hiScore = parseInt(localStorage.getItem('1942hi') || '0');
-hiEl.textContent = 'HI ' + String(hiScore).padStart(6, '0');
+// localStorage can throw (private mode) or hold junk from another tool/version.
+function storageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function storageSet(key, value) { try { localStorage.setItem(key, value); } catch { /* run just won't persist */ } }
+function storageRemove(key) { try { localStorage.removeItem(key); } catch { /* ignore */ } }
+const fmt = n => String(Math.max(0, Math.floor(n) || 0)).padStart(6, '0');
+
+let hiScore = parseInt(storageGet('1942hi') || '0') || 0;
+hiEl.textContent = 'HI ' + fmt(hiScore);
 
 // --- AUDIO ENGINE (Web Audio API) ---
 let audioCtx = null;
 function initAudio() {
-  if (audioCtx) return;
-  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
 }
 
 function playSound(type) {
@@ -204,7 +246,10 @@ function barrelRoll(dir) {
     playSound('roll');
   }
 }
+let touchTarget = null; // {x,y} in canvas coords while the player is being dragged
+
 window.addEventListener('keydown', e => {
+  if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   const shiftHeld = keys['ShiftLeft'] || keys['ShiftRight'];
   const left = e.code === 'ArrowLeft' || e.code === 'KeyA';
   const right = e.code === 'ArrowRight' || e.code === 'KeyD';
@@ -217,9 +262,22 @@ window.addEventListener('keydown', e => {
     if (shiftHeld) barrelRoll(left ? -1 : 1);
   }
   keys[e.code] = true;
-  if (e.code === 'Space') e.preventDefault();
+  if (!e.repeat) handleKeyPress(e.code); // holding Space must not auto-restart from game-over
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
+// A key held through a focus loss would otherwise fire/move forever.
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; touchTarget = null; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+
+function canvasPoint(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (clientX - r.left) * W / r.width, y: (clientY - r.top) * H / r.height };
+}
+canvas.addEventListener('pointerdown', e => { touchTarget = canvasPoint(e.clientX, e.clientY); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => { if (touchTarget) touchTarget = canvasPoint(e.clientX, e.clientY); });
+const endTouch = () => { touchTarget = null; };
+canvas.addEventListener('pointerup', endTouch);
+canvas.addEventListener('pointercancel', endTouch);
 
 // --- OCEAN ---
 const WAVE_COUNT = 14;
@@ -238,21 +296,26 @@ for (let i = 0; i < ISLAND_COUNT; i++) {
   islands.push({ x: Math.random() * W, y: Math.random() * H * 2, speed: 0.5, size: 8 + Math.random() * 15 });
 }
 
+const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
+oceanGrad.addColorStop(0, '#1a4a7a');
+oceanGrad.addColorStop(0.3, '#1e5588');
+oceanGrad.addColorStop(0.7, '#1a5080');
+oceanGrad.addColorStop(1, '#16406a');
+
+// Background motion lives here (fixed-step), never in draw(): draw runs at
+// display rate, so mutating positions there doubled scroll speed at 120 Hz.
+function tickBackground() {
+  for (const w of waves) { w.y += w.speed; if (w.y > H + 10) { w.y = -10; w.x = Math.random() * W; } }
+  for (const c of clouds) { c.y += c.speed; if (c.y > H + 30) { c.y = -30; c.x = Math.random() * W; } }
+  for (const isl of islands) { isl.y += isl.speed; if (isl.y > H + 30) { isl.y = -30; isl.x = Math.random() * W; } }
+}
+
 function drawOcean(t) {
-  const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#1a4a7a');
-  grad.addColorStop(0.3, '#1e5588');
-  grad.addColorStop(0.7, '#1a5080');
-  grad.addColorStop(1, '#16406a');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = oceanGrad;
   ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = 'rgba(100,180,255,0.1)';
   ctx.lineWidth = 1.5;
   for (const w of waves) {
-    if (state !== 'paused') {
-      w.y += w.speed;
-      if (w.y > H + 10) { w.y = -10; w.x = Math.random() * W; }
-    }
     ctx.beginPath();
     for (let i = 0; i < w.width; i += 4) {
       const wx = w.x + i, wy = w.y + Math.sin(t * 0.002 + w.phase + i * 0.08) * 3;
@@ -268,10 +331,6 @@ function drawOcean(t) {
 
 function drawClouds() {
   for (const c of clouds) {
-    if (state !== 'paused') {
-      c.y += c.speed;
-      if (c.y > H + 30) { c.y = -30; c.x = Math.random() * W; }
-    }
     ctx.save();
     ctx.globalAlpha = c.o;
     ctx.fillStyle = '#c8d8e8';
@@ -284,10 +343,6 @@ function drawClouds() {
 
 function drawIslands() {
   for (const isl of islands) {
-    if (state !== 'paused') {
-      isl.y += isl.speed;
-      if (isl.y > H + 30) { isl.y = -30; isl.x = Math.random() * W; }
-    }
     ctx.save();
     ctx.globalAlpha = 0.3;
     ctx.fillStyle = '#c8b070';
@@ -368,19 +423,6 @@ function drawPlayerPlane(x, y, invincible, rollAngle, t) {
   ctx.fillRect(-17, 22, 2, exLen);
   ctx.fillRect(15, 22, 2, exLen);
 
-  ctx.restore();
-}
-
-// Small plane icon for lives
-function drawMiniPlane(cx, cy, s) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(s, s);
-  ctx.fillStyle = '#4a6a3a';
-  ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(-3, 2); ctx.lineTo(3, 2); ctx.closePath(); ctx.fill();
-  ctx.fillRect(-8, 0, 16, 3);
-  ctx.fillStyle = '#3a5a30';
-  ctx.fillRect(-2, 2, 1, 5); ctx.fillRect(1, 2, 1, 5);
   ctx.restore();
 }
 
@@ -568,23 +610,12 @@ const player = {
 
 let bullets = [], enemies = [], explosions = [], powerUps = [];
 
-// Enemy flight path data
-function addFlightPath(e) {
-  // Each enemy gets a path function for looping behavior
-  e.age = 0;
-  e.pathType = e.pathType || 'straight';
-  e.pathData = e.pathData || {};
-  e.entryX = e.x;
-  e.entryY = e.y;
-}
-
 function updateEnemyPath(e) {
   e.age++;
   const t = e.age;
 
   if (e.pathType === 'loopLeft') {
     // Fly down, loop left, come back up partway, then exit down
-    const phase = t * 0.025;
     if (t < 60) {
       // Entry: fly down
       e.y += e.vy;
@@ -598,7 +629,6 @@ function updateEnemyPath(e) {
       e.y += e.vy;
     }
   } else if (e.pathType === 'loopRight') {
-    const phase = t * 0.025;
     if (t < 60) {
       e.y += e.vy;
     } else if (t < 180) {
@@ -654,7 +684,8 @@ function updateEnemyPath(e) {
   } else {
     // Straight
     if (e.type === 'zigzag' && e.zigAmp) {
-      e.x += Math.sin(Date.now() * e.zigFreq + e.zigOffset) * e.zigAmp * 0.05;
+      // e.age is in fixed ticks (60/s); zigFreq was tuned per millisecond.
+      e.x += Math.sin(t * e.zigFreq * 16.7 + e.zigOffset) * e.zigAmp * 0.05;
     }
     e.x += e.vx;
     e.y += e.vy;
@@ -663,7 +694,7 @@ function updateEnemyPath(e) {
 }
 
 function updateLivesDisplay() {
-  livesEl.innerHTML = '';
+  livesEl.replaceChildren();
   for (let i = 0; i < lives; i++) {
     const c = document.createElement('canvas');
     c.width = 20; c.height = 16;
@@ -817,6 +848,7 @@ function spawnWave() {
       e.scoreValue = Math.ceil(e.scoreValue * mult);
     }
   }
+  saveGame();
 }
 
 function resetGame() {
@@ -830,21 +862,99 @@ function resetGame() {
   updateLivesDisplay();
 }
 
+// Overlay content is built with DOM nodes + textContent, never innerHTML.
+function overlayEl(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+function showOverlay(nodes) { overlay.replaceChildren(...nodes); overlay.style.display = 'flex'; }
+function hideOverlay() { overlay.style.display = 'none'; }
+
 function gameOver() {
   state = 'gameover';
+  storageRemove('1942save');
   if (score > hiScore) {
     hiScore = score;
-    localStorage.setItem('1942hi', hiScore);
-    hiEl.textContent = 'HI ' + String(hiScore).padStart(6, '0');
+    storageSet('1942hi', String(hiScore));
+    hiEl.textContent = 'HI ' + fmt(hiScore);
   }
-  overlay.style.display = 'flex';
-  overlay.innerHTML = '<h2>MISSION FAILED</h2><p>SCORE: ' + String(score).padStart(6, '0') + '</p><p>HIGH SCORE: ' + String(hiScore).padStart(6, '0') + '</p><p>WAVE: ' + wave + '</p><p class="start-hint">PRESS SPACE TO RE-BOARD</p>';
+  showOverlay([
+    overlayEl('h2', 'MISSION FAILED'),
+    overlayEl('p', 'SCORE: ' + fmt(score)),
+    overlayEl('p', 'HIGH SCORE: ' + fmt(hiScore)),
+    overlayEl('p', 'WAVE: ' + wave),
+    overlayEl('p', 'PRESS SPACE TO RE-BOARD', 'start-hint'),
+  ]);
 }
 
-let lastTime = 0, accumulator = 0, pauseTime = 0;
+// --- SAVE / LOAD (run snapshot on pause and each wave spawn) ---
+function saveGame() {
+  if (state !== 'playing' && state !== 'paused') return;
+  storageSet('1942save', JSON.stringify({
+    score, lives, wave,
+    powerLevel: player.powerLevel, hasSpeed: player.hasSpeed, hasSpin: player.hasSpin,
+  }));
+}
+function loadSave() {
+  try {
+    const s = JSON.parse(storageGet('1942save') || 'null');
+    if (!s || typeof s !== 'object') return null;
+    const num = (v, max) => Math.min(max, Math.max(0, Math.floor(Number(v)) || 0));
+    return {
+      score: num(s.score, 999999), lives: num(s.lives, 5), wave: num(s.wave, 100000),
+      powerLevel: num(s.powerLevel, 2), hasSpeed: !!s.hasSpeed, hasSpin: !!s.hasSpin,
+    };
+  } catch { return null; }
+}
+
+// --- STATE TRANSITIONS ---
+let pauseTime = 0;
+function startGame() {
+  initAudio();
+  resetGame();
+  state = 'playing';
+  hideOverlay();
+}
+function continueGame() {
+  const s = loadSave();
+  if (!s) return;
+  initAudio();
+  resetGame();
+  score = s.score; lives = Math.max(1, s.lives); wave = s.wave; waveTimer = 60;
+  player.powerLevel = s.powerLevel; player.hasSpeed = s.hasSpeed; player.hasSpin = s.hasSpin;
+  scoreEl.textContent = 'SCORE ' + fmt(score);
+  updateLivesDisplay();
+  state = 'playing';
+  hideOverlay();
+}
+function pauseGame() {
+  if (state !== 'playing') return;
+  state = 'paused';
+  pauseTime = performance.now();
+  saveGame();
+  showOverlay([
+    overlayEl('h2', 'PAUSED'),
+    overlayEl('p', 'Run saved. Press P to resume.', 'start-hint'),
+  ]);
+}
+function resumeGame() {
+  if (state !== 'paused') return;
+  state = 'playing';
+  hideOverlay();
+}
+function handleKeyPress(code) {
+  if (code === 'Space' && (state === 'title' || state === 'gameover')) startGame();
+  else if (code === 'KeyC' && state === 'title' && loadSave()) continueGame();
+  else if (code === 'KeyP') { if (state === 'playing') pauseGame(); else if (state === 'paused') resumeGame(); }
+}
+
+let lastTime = 0, accumulator = 0;
 const TIMESTEP = 1000 / 60;
 
 function update() {
+  tickBackground();
   // Roll update
   if (player.rolling) {
     player.rollTimer--;
@@ -861,10 +971,16 @@ function update() {
   // Movement
   const speed = player.hasSpeed ? 7 : 5;
   if (!player.rolling) {
-    if (keys['ArrowLeft'] || keys['KeyA']) player.x -= speed;
-    if (keys['ArrowRight'] || keys['KeyD']) player.x += speed;
-    if (keys['ArrowUp'] || keys['KeyW']) player.y -= speed;
-    if (keys['ArrowDown'] || keys['KeyS']) player.y += speed;
+    if (touchTarget) {
+      const dx = touchTarget.x - player.x, dy = touchTarget.y - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 2) { const step = Math.min(d, speed * 1.6); player.x += dx / d * step; player.y += dy / d * step; }
+    } else {
+      if (keys['ArrowLeft'] || keys['KeyA']) player.x -= speed;
+      if (keys['ArrowRight'] || keys['KeyD']) player.x += speed;
+      if (keys['ArrowUp'] || keys['KeyW']) player.y -= speed;
+      if (keys['ArrowDown'] || keys['KeyS']) player.y += speed;
+    }
   }
   player.x = Math.max(20, Math.min(W - 20, player.x));
   player.y = Math.max(30, Math.min(H - 20, player.y));
@@ -955,7 +1071,7 @@ function update() {
         if (e.hp <= 0) {
           combo++; comboTimer = 120;
           score += e.scoreValue * Math.min(combo, 10);
-          scoreEl.textContent = 'SCORE ' + String(score).padStart(6, '0');
+          scoreEl.textContent = 'SCORE ' + fmt(score);
           explosions.push({ x: e.x, y: e.y, radius: e.type === 'bomber' || e.boss ? 35 : 25, timer: 30, maxTimer: 30 });
           playSound('explode');
           if (Math.random() < (e.type === 'ace' || e.boss ? 0.8 : 0.08)) {
@@ -1025,11 +1141,11 @@ function playerHit() {
   player.invincible = 180;
   player.powerLevel = Math.max(0, player.powerLevel - 1);
   player.hasSpeed = false; player.hasSpin = false;
-  player.rolling = false; player.rollAngle = 0;
+  player.rolling = false; player.rollTimer = 0; player.rollCooldown = 0; player.rollAngle = 0;
 }
 
 function draw() {
-  const t = state === 'paused' ? pauseTime : Date.now();
+  const t = state === 'paused' ? pauseTime : performance.now();
   drawOcean(t);
   drawClouds();
   drawIslands();
@@ -1083,37 +1199,41 @@ function draw() {
 
 function gameLoop(timestamp) {
   if (!lastTime) lastTime = timestamp;
-  accumulator += timestamp - lastTime;
+  // Clamp the frame delta and never bank time while paused: a hidden tab or a
+  // long pause must not replay hundreds of steps on return (spiral of death).
+  accumulator += Math.min(timestamp - lastTime, 250);
   lastTime = timestamp;
-  if (state === 'playing') {
-    while (accumulator >= TIMESTEP) { update(); accumulator -= TIMESTEP; }
+  if (state === 'paused') {
+    accumulator = 0;
+  } else {
+    let steps = 0;
+    while (accumulator >= TIMESTEP && steps < 5) {
+      if (state === 'playing') update(); else tickBackground();
+      accumulator -= TIMESTEP;
+      steps++;
+    }
+    if (accumulator >= TIMESTEP) accumulator = 0; // drop backlog rather than spiral
   }
   draw();
   requestAnimationFrame(gameLoop);
 }
 
-window.addEventListener('keydown', e => {
-  if (e.code === 'Space') {
-    if (state === 'title' || state === 'gameover') {
-      initAudio();
-      resetGame(); state = 'playing'; overlay.style.display = 'none';
-    }
-  }
-  if (e.code === 'KeyP') {
-    if (state === 'playing') {
-      state = 'paused';
-      pauseTime = Date.now();
-      overlay.style.display = 'flex';
-      overlay.innerHTML = '<h2>PAUSED</h2><p class="start-hint">PRESS P TO RESUME</p>';
-    } else if (state === 'paused') {
-      state = 'playing';
-      lastTime = performance.now();
-      accumulator = 0;
-      overlay.style.display = 'none';
-    }
-  }
+// Touch buttons + overlay buttons (real <button>s: keyboard-focusable too).
+document.getElementById('btnStart')?.addEventListener('click', startGame);
+document.getElementById('btnContinue')?.addEventListener('click', continueGame);
+document.getElementById('btnPause').addEventListener('click', () => {
+  initAudio();
+  if (state === 'playing') pauseGame(); else if (state === 'paused') resumeGame();
+});
+const btnFire = document.getElementById('btnFire');
+btnFire.addEventListener('pointerdown', e => { e.preventDefault(); initAudio(); keys['Space'] = true; });
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) btnFire.addEventListener(ev, () => { keys['Space'] = false; });
+document.getElementById('btnRoll').addEventListener('click', () => {
+  initAudio();
+  barrelRoll(touchTarget && touchTarget.x < player.x ? -1 : 1);
 });
 
+if (loadSave()) document.getElementById('continueRow').hidden = false;
 updateLivesDisplay();
 requestAnimationFrame(gameLoop);
 </script>
